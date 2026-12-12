@@ -1,0 +1,6 @@
+{
+  "name": "JSONPipe",
+  "description": "Offline-first visual JSON explorer, click-to-extract builder, and multi-step ES6 transformation pipeline.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
