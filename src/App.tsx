@@ -14,6 +14,7 @@ import {
   formatAlreadyExtractedToast,
   formatDeletedStepToast,
   formatInsertedStepToast,
+  formatLargeFileLoadedToast,
   formatLoadedSharedToast,
   type Locale,
 } from './i18n/translations';
@@ -38,6 +39,11 @@ import {
 } from './utils/pipelineEngine';
 import { decodePipelineFromHash, encodePipelineToHash } from './utils/pipelineShare';
 import {
+  formatByteSize,
+  getPipelineTimeoutMs,
+  shouldPersistSourceToStorage,
+} from './utils/largeDataGuard';
+import {
   DEFAULT_EXECUTION_TIMEOUT_MS,
   WorkerSandboxEngine,
 } from './utils/workerSandbox';
@@ -57,9 +63,9 @@ function loadInitialWorkspace(): StoredWorkspace {
       LEGACY_STORAGE_KEYS.map((k) => window.localStorage.getItem(k)).find(Boolean);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<StoredWorkspace>;
-      if (typeof parsed.sourceJson === 'string' && Array.isArray(parsed.steps)) {
+      if (Array.isArray(parsed.steps)) {
         return {
-          sourceJson: parsed.sourceJson,
+          sourceJson: typeof parsed.sourceJson === 'string' ? parsed.sourceJson : DEMO_SOURCE_JSON,
           steps: parsed.steps,
         };
       }
@@ -200,10 +206,12 @@ export default function App() {
     };
   }, [showToast]);
 
-  // Persist workspace locally (100% offline)
+  // Persist workspace locally (100% offline), skipping huge source payloads (>1.5MB) to prevent main-thread freeze
   useEffect(() => {
     try {
-      const payload: StoredWorkspace = { sourceJson, steps };
+      const payload: Partial<StoredWorkspace> = shouldPersistSourceToStorage(sourceJson)
+        ? { sourceJson, steps }
+        : { steps };
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage quota errors
@@ -236,7 +244,7 @@ export default function App() {
         sourceError,
         steps,
         cache: stepCacheRef.current,
-        timeoutMs: DEFAULT_EXECUTION_TIMEOUT_MS,
+        timeoutMs: getPipelineTimeoutMs(sourceJson.length, DEFAULT_EXECUTION_TIMEOUT_MS),
         executor: (code, input, timeoutMs) => engine.execute(code, input, timeoutMs),
         isCancelled,
         onStepStart: (stepId) => {
@@ -274,7 +282,7 @@ export default function App() {
         engine.abortCurrent();
       }
     };
-  }, [sourceData, sourceError, steps]);
+  }, [sourceData, sourceError, sourceJson.length, steps]);
 
   // Align results array 1:1 with steps even before first async tick finishes
   const alignedResults = useMemo(() => {
@@ -494,9 +502,16 @@ export default function App() {
     []
   );
 
+  const handleLargeFileLoaded = useCallback(
+    (bytes: number) => {
+      showToast(formatLargeFileLoadedToast(formatByteSize(bytes), localeRef.current));
+    },
+    [showToast]
+  );
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="studio-canvas flex h-screen w-screen flex-col overflow-hidden text-[#111318]">
+      <div className="studio-canvas flex h-screen w-screen flex-col overflow-hidden text-[#111318] dark:text-[#ECEFF4]">
         <Header
           sourceSummary={sourceSummary}
           sourceHasError={Boolean(sourceError)}
@@ -533,6 +548,7 @@ export default function App() {
               nextStepCode={steps[0]?.code ?? null}
               nextStepNumber={steps[0] ? 1 : undefined}
               onFullscreen={() => setFullscreenTarget({ kind: 'source' })}
+              onLargeFileLoaded={handleLargeFileLoaded}
               columnRef={registerColumnRef('source')}
             />
 
@@ -544,7 +560,7 @@ export default function App() {
                 <React.Fragment key={step.id}>
                   <div
                     aria-hidden="true"
-                    className="flex w-3 shrink-0 items-center justify-center text-black/[0.18]"
+                    className="flex w-3 shrink-0 items-center justify-center text-black/[0.18] dark:text-white/[0.22]"
                   >
                     <ChevronRight className="h-3.5 w-3.5" />
                   </div>
@@ -588,6 +604,7 @@ export default function App() {
           onSourceJsonChange={setSourceJson}
           onSourceViewModeChange={setSourceViewMode}
           onExtractFromSource={(segments) => handleInsertExtractedStep(-1, sourceData, segments)}
+          onLargeFileLoaded={handleLargeFileLoaded}
           steps={steps}
           results={alignedResults}
           runningStepId={runningStepId}
@@ -602,7 +619,7 @@ export default function App() {
           onClose={() => setExportModalOpen(false)}
         />
 
-        {/* Frosted Obsidian Spross Status Toast (with Undo on Extract) */}
+        {/* Frosted Status Toast (with Undo) */}
         <AnimatePresence>
           {toast && (
             <motion.div
@@ -612,14 +629,14 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 8, scale: 0.96 }}
               transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-              className="fixed bottom-4 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-white/10 bg-[#111318]/94 px-3.5 py-1.5 text-xs font-medium text-white shadow-[0_12px_32px_-8px_rgba(17,19,24,0.35)] backdrop-blur-md"
+              className="fixed bottom-4 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2.5 rounded-full border border-white/10 bg-[#111318]/94 px-3.5 py-1.5 text-xs font-medium text-white shadow-[0_12px_32px_-8px_rgba(17,19,24,0.35)] backdrop-blur-md dark:border-white/15 dark:bg-[#1B202C]/96 dark:text-[#ECEFF4] dark:shadow-[0_16px_40px_-8px_rgba(0,0,0,0.7)]"
             >
               <span>{toast.message}</span>
               {toast.onUndo && (
                 <button
                   type="button"
                   onClick={() => toast.onUndo?.()}
-                  className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/25"
+                  className="rounded-full bg-white/15 px-2 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/25 dark:bg-emerald-500/20 dark:text-emerald-200 dark:hover:bg-emerald-500/30"
                 >
                   {t.undo}
                 </button>

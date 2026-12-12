@@ -70,7 +70,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const dict = TRANSLATIONS[locale];
-    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    const canonicalUrl = 'https://jsonflux.notoday.dev/';
 
     document.documentElement.lang = locale === 'zh' ? 'zh-CN' : 'en';
     document.title = dict.docTitle;
@@ -80,6 +80,7 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     upsertMeta('property', 'og:title', dict.docTitle);
     upsertMeta('property', 'og:description', dict.docDescription);
     upsertMeta('property', 'og:url', canonicalUrl);
+    upsertMeta('property', 'og:locale', locale === 'zh' ? 'zh_CN' : 'en_US');
     upsertMeta('name', 'twitter:title', dict.docTitle);
     upsertMeta('name', 'twitter:description', dict.docDescription);
   }, [locale]);

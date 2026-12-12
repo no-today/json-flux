@@ -13,8 +13,9 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useI18n } from '../i18n/I18nContext';
-import { localizeSystemError } from '../i18n/translations';
+import { formatRawTruncatedNotice, localizeSystemError } from '../i18n/translations';
 import type { PathSegment, ViewMode } from '../types/pipeline';
+import { formatByteSize, truncateRawPreview } from '../utils/largeDataGuard';
 import { safeJsonStringify } from '../utils/pipelineEngine';
 import { CodeEditor } from './CodeEditor';
 import { JsonTableView } from './JsonTableView';
@@ -52,15 +53,24 @@ export function DataPreviewPane({
   const [treeSignal, setTreeSignal] = useState<TreeExpandSignal>({ mode: 'default', version: 0 });
   const tabGroupId = useId();
 
-  const rawJson = useMemo(() => safeJsonStringify(data, 2), [data]);
+  // Compute formatted Raw JSON lazily ONLY when Raw view is active (avoids serializing huge outputs on Tree/Table renders)
+  const rawPreview = useMemo(() => {
+    if (viewMode !== 'raw' || error) {
+      return { text: '', truncated: false, totalChars: 0 };
+    }
+    const full = safeJsonStringify(data, 2);
+    return truncateRawPreview(full);
+  }, [data, error, viewMode]);
+
   const displayError = localizeSystemError(error, locale);
   const isTreeExpandable =
     viewMode === 'tree' && !displayError && data !== null && typeof data === 'object';
 
   const handleCopyJson = () => {
     if (error) return;
+    const fullJson = safeJsonStringify(data, 2);
     if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(rawJson).catch(() => {});
+      navigator.clipboard.writeText(fullJson).catch(() => {});
     }
     setCopied(true);
     window.setTimeout(() => setCopied(false), 1500);
@@ -68,7 +78,8 @@ export function DataPreviewPane({
 
   const handleDownloadJson = () => {
     if (error) return;
-    const blob = new Blob([rawJson], { type: 'application/json;charset=utf-8' });
+    const fullJson = safeJsonStringify(data, 2);
+    const blob = new Blob([fullJson], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -86,13 +97,13 @@ export function DataPreviewPane({
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-white dark:bg-[#12151C]">
       {/* Compact 32px Icon-Only Output Toolbar */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-2.5">
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-2.5 dark:border-white/[0.07] dark:bg-[#12151C]">
         <div
           role="group"
           aria-label={`Output view mode for ${contextLabel}`}
-          className="inline-flex items-center gap-0.5 rounded-md border border-black/[0.04] bg-[#F1F1EF] p-0.5"
+          className="inline-flex items-center gap-0.5 rounded-md border border-black/[0.04] bg-[#F1F1EF] p-0.5 dark:border-white/[0.06] dark:bg-[#181C26]"
         >
           {viewTabs.map((tab) => {
             const active = viewMode === tab.id;
@@ -104,15 +115,17 @@ export function DataPreviewPane({
                 aria-label={`${tab.label} view for ${contextLabel}`}
                 title={tab.label}
                 onClick={() => onViewModeChange(tab.id)}
-                className={`relative inline-flex h-5.5 w-6 items-center justify-center rounded-[5px] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40 ${
-                  active ? 'text-[#111318]' : 'text-[#71717A] hover:text-[#111318]'
+                className={`relative inline-flex h-5.5 w-6 items-center justify-center rounded-[5px] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40 dark:focus-visible:ring-emerald-400/50 ${
+                  active
+                    ? 'text-[#111318] dark:text-[#ECEFF4]'
+                    : 'text-[#71717A] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:text-[#ECEFF4]'
                 }`}
               >
                 {active && (
                   <motion.span
                     layoutId={`preview-tab-${tabGroupId}`}
                     transition={{ type: 'spring', stiffness: 480, damping: 36 }}
-                    className="absolute inset-0 rounded-[5px] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.08)]"
+                    className="absolute inset-0 rounded-[5px] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.08)] dark:bg-[#252B3B] dark:shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
                   />
                 )}
                 <span className="relative z-10 flex items-center justify-center">
@@ -133,7 +146,7 @@ export function DataPreviewPane({
                 }
                 aria-label={`Expand all nodes in ${contextLabel}`}
                 title={t.expandAll}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
               >
                 <UnfoldVertical className="h-3.5 w-3.5" />
               </button>
@@ -144,11 +157,11 @@ export function DataPreviewPane({
                 }
                 aria-label={`Collapse all nodes in ${contextLabel}`}
                 title={t.collapseAll}
-                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
               >
                 <FoldVertical className="h-3.5 w-3.5" />
               </button>
-              <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-black/[0.08]" />
+              <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.09]" />
             </>
           )}
 
@@ -158,10 +171,10 @@ export function DataPreviewPane({
             onClick={handleCopyJson}
             aria-label={`Copy JSON output for ${contextLabel}`}
             title={copied ? t.copied : t.copyJsonTitle}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
           >
             {copied ? (
-              <Check className="h-3.5 w-3.5 text-emerald-600" />
+              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
             ) : (
               <Copy className="h-3.5 w-3.5" />
             )}
@@ -172,7 +185,7 @@ export function DataPreviewPane({
             onClick={handleDownloadJson}
             aria-label={`Download JSON output for ${contextLabel}`}
             title={t.downloadJsonTitle}
-            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
           >
             <Download className="h-3.5 w-3.5" />
           </button>
@@ -182,7 +195,7 @@ export function DataPreviewPane({
               onClick={onFullscreen}
               aria-label={`Fullscreen JSON output for ${contextLabel}`}
               title={t.fullscreen}
-              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
@@ -190,24 +203,33 @@ export function DataPreviewPane({
         </div>
       </div>
 
+      {/* Truncated Raw Preview Notice */}
+      {!displayError && viewMode === 'raw' && rawPreview.truncated && (
+        <div className="shrink-0 border-b border-amber-500/20 bg-amber-50 px-2.5 py-1 font-sans text-[11px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+          {formatRawTruncatedNotice(formatByteSize(rawPreview.totalChars), locale)}
+        </div>
+      )}
+
       {/* Preview body or isolated error banner */}
       <div className="min-h-0 flex-1 overflow-hidden">
         {displayError ? (
           <div
             role="alert"
-            className="flex h-full flex-col justify-start overflow-auto bg-[#FAFAFB] p-3"
+            className="flex h-full flex-col justify-start overflow-auto bg-[#FAFAFB] p-3 dark:bg-[#0E1117]"
           >
             <div
               className={`rounded-xl border p-3 ${
                 upstreamError
-                  ? 'border-amber-500/25 bg-amber-50/90 text-amber-950'
-                  : 'border-rose-500/25 bg-rose-50/90 text-rose-950'
+                  ? 'border-amber-500/25 bg-amber-50/90 text-amber-950 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-200'
+                  : 'border-rose-500/25 bg-rose-50/90 text-rose-950 dark:border-rose-400/25 dark:bg-rose-500/10 dark:text-rose-200'
               }`}
             >
               <div className="flex items-start gap-2">
                 <AlertCircle
                   className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${
-                    upstreamError ? 'text-amber-600' : 'text-rose-600'
+                    upstreamError
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-rose-600 dark:text-rose-400'
                   }`}
                 />
                 <div className="min-w-0 flex-1">
@@ -234,7 +256,7 @@ export function DataPreviewPane({
           <JsonTableView data={data} />
         ) : (
           <CodeEditor
-            value={rawJson}
+            value={rawPreview.text}
             language="json"
             readOnly
             ariaLabel={`Raw JSON output for ${contextLabel}`}

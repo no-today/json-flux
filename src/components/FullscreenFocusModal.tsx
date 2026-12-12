@@ -23,6 +23,7 @@ import {
   formatDataSummaryLabel,
   formatImportInvalidJson,
   formatInsertFieldTitle,
+  formatRawTruncatedNotice,
   formatStepDataSourceHint,
   localizeSystemError,
 } from '../i18n/translations';
@@ -35,6 +36,11 @@ import type {
   ViewMode,
 } from '../types/pipeline';
 import { extractAvailableFields } from '../utils/fieldExtractor';
+import {
+  formatByteSize,
+  shouldAutoFormatImport,
+  truncateRawPreview,
+} from '../utils/largeDataGuard';
 import {
   formatJsonString,
   minifyJsonString,
@@ -52,7 +58,6 @@ export type FullscreenTarget =
 interface FullscreenFocusModalProps {
   target: FullscreenTarget | null;
   onChangeTarget: (next: FullscreenTarget | null) => void;
-  // Source props
   sourceJson: string;
   sourceData: unknown;
   sourceError: string | null;
@@ -61,7 +66,7 @@ interface FullscreenFocusModalProps {
   onSourceJsonChange: (next: string) => void;
   onSourceViewModeChange: (mode: SourceViewMode) => void;
   onExtractFromSource: (segments: PathSegment[]) => void;
-  // Steps props
+  onLargeFileLoaded?: (bytes: number) => void;
   steps: TransformStep[];
   results: StepExecutionResult[];
   runningStepId: string | null;
@@ -80,6 +85,7 @@ export function FullscreenFocusModal({
   onSourceJsonChange,
   onSourceViewModeChange,
   onExtractFromSource,
+  onLargeFileLoaded,
   steps,
   results,
   runningStepId,
@@ -105,7 +111,6 @@ export function FullscreenFocusModal({
   const [draftJs, setDraftJs] = useState<string>(activeStep?.code ?? '');
   const [isDebouncing, setIsDebouncing] = useState(false);
 
-  // Sync JS draft whenever switching target or external step code changes
   useEffect(() => {
     if (activeStep) {
       setDraftJs(activeStep.code);
@@ -113,14 +118,12 @@ export function FullscreenFocusModal({
     }
   }, [activeStep?.id, activeStep?.code]);
 
-  // Auto-close if active step was deleted while open
   useEffect(() => {
     if (target && target.kind !== 'source' && !activeStep) {
       onChangeTarget(null);
     }
   }, [target, activeStep, onChangeTarget]);
 
-  // Esc key closes fullscreen cleanly
   useEffect(() => {
     if (!target) return;
     const handleEsc = (e: KeyboardEvent) => {
@@ -145,10 +148,19 @@ export function FullscreenFocusModal({
     [activeResult]
   );
 
-  const stepRawJson = useMemo(
-    () => (activeResult ? safeJsonStringify(activeResult.output, 2) : ''),
-    [activeResult]
-  );
+  // Lazy bounded Raw JSON preview for step output
+  const stepRawPreview = useMemo(() => {
+    if (
+      target?.kind !== 'step-json' ||
+      !activeStep ||
+      activeStep.viewMode !== 'raw' ||
+      !activeResult ||
+      activeResult.error
+    ) {
+      return { text: '', truncated: false, totalChars: 0 };
+    }
+    return truncateRawPreview(safeJsonStringify(activeResult.output, 2));
+  }, [activeResult, activeStep, target?.kind]);
 
   const handleJsChange = (nextCode: string) => {
     if (!activeStep) return;
@@ -203,13 +215,22 @@ export function FullscreenFocusModal({
   const handleSourceFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const isLarge = !shouldAutoFormatImport(file.size);
     const reader = new FileReader();
     reader.onload = () => {
       const content = typeof reader.result === 'string' ? reader.result : '';
       try {
-        const parsed = JSON.parse(content);
-        onSourceJsonChange(JSON.stringify(parsed, null, 2));
-        setImportError(null);
+        if (isLarge) {
+          JSON.parse(content);
+          onSourceJsonChange(content);
+          onSourceViewModeChange('tree');
+          setImportError(null);
+          onLargeFileLoaded?.(file.size);
+        } else {
+          const parsed = JSON.parse(content);
+          onSourceJsonChange(JSON.stringify(parsed, null, 2));
+          setImportError(null);
+        }
       } catch {
         onSourceJsonChange(content);
         onSourceViewModeChange('raw');
@@ -260,7 +281,7 @@ export function FullscreenFocusModal({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.14 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#111318]/28 p-2.5 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#111318]/28 p-2.5 backdrop-blur-[2px] dark:bg-black/68"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) onChangeTarget(null);
           }}
@@ -270,26 +291,28 @@ export function FullscreenFocusModal({
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.98, y: 5 }}
             transition={{ duration: 0.14, ease: [0.22, 1, 0.36, 1] }}
-            className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-black/[0.1] bg-white shadow-[0_28px_72px_-16px_rgba(17,19,24,0.28)]"
+            className="flex h-full w-full flex-col overflow-hidden rounded-2xl border border-black/[0.1] bg-white shadow-[0_28px_72px_-16px_rgba(17,19,24,0.28)] dark:border-white/[0.1] dark:bg-[#12151C] dark:shadow-[0_32px_84px_-16px_rgba(0,0,0,0.8)]"
           >
             {/* Unified Compact Fullscreen Top Bar (40px) */}
-            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-3">
+            <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-3 dark:border-white/[0.07] dark:bg-[#12151C]">
               {/* Left Identity */}
               <div className="flex min-w-0 flex-1 items-center gap-2">
                 {isSource ? (
                   <>
                     <span
                       aria-hidden="true"
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#111318]/[0.06] text-[#111318]"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-emerald-600/[0.1] text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400"
                     >
                       <Database className="h-3 w-3" />
                     </span>
-                    <span className="truncate text-[13px] font-semibold text-[#111318]">
+                    <span className="truncate text-[13px] font-semibold text-[#111318] dark:text-[#ECEFF4]">
                       {t.sourceData}
                     </span>
                     <span
                       className={`font-mono text-[11px] font-medium tabular-nums ${
-                        sourceError ? 'text-rose-600' : 'text-emerald-700'
+                        sourceError
+                          ? 'text-rose-600 dark:text-rose-400'
+                          : 'text-emerald-700 dark:text-emerald-400'
                       }`}
                     >
                       {formatDataSummaryLabel(sourceSummary, locale)}
@@ -297,7 +320,7 @@ export function FullscreenFocusModal({
                   </>
                 ) : activeStep && activeResult ? (
                   <>
-                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#111318] font-mono text-[10.5px] font-semibold text-white tabular-nums">
+                    <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-[#111318] font-mono text-[10.5px] font-semibold text-white tabular-nums dark:bg-[#ECEFF4] dark:text-[#0B0D11]">
                       {stepIndex + 1}
                     </span>
                     <input
@@ -306,14 +329,14 @@ export function FullscreenFocusModal({
                       onChange={(e) => onUpdateStep(activeStep.id, { name: e.target.value })}
                       aria-label={`Step ${stepIndex + 1} name`}
                       placeholder={t.stepNamePlaceholder}
-                      className="min-w-0 max-w-[260px] truncate rounded bg-transparent px-1 py-0.5 text-[13px] font-semibold text-[#111318] outline-none hover:bg-black/[0.04] focus:bg-black/[0.04] focus:ring-1 focus:ring-[#111318]/25"
+                      className="min-w-0 max-w-[260px] truncate rounded bg-transparent px-1 py-0.5 text-[13px] font-semibold text-[#111318] outline-none hover:bg-black/[0.04] focus:bg-black/[0.04] focus:ring-1 focus:ring-[#111318]/25 dark:text-[#ECEFF4] dark:hover:bg-white/[0.06] dark:focus:bg-white/[0.06] dark:focus:ring-emerald-400/40"
                     />
 
                     {/* Instant JS <-> JSON Focus Mode Switcher */}
                     <div
                       role="group"
                       aria-label="Focus pane mode"
-                      className="inline-flex items-center gap-0.5 rounded-md border border-black/[0.05] bg-[#F1F1EF] p-0.5 shrink-0"
+                      className="inline-flex items-center gap-0.5 rounded-md border border-black/[0.05] bg-[#F1F1EF] p-0.5 dark:border-white/[0.06] dark:bg-[#181C26] shrink-0"
                     >
                       {(
                         [
@@ -331,14 +354,16 @@ export function FullscreenFocusModal({
                               onChangeTarget({ kind: mode.kind, stepId: activeStep.id })
                             }
                             className={`relative rounded-[5px] px-2 py-0.5 text-[11px] font-semibold transition-colors whitespace-nowrap ${
-                              active ? 'text-[#111318]' : 'text-[#71717A] hover:text-[#111318]'
+                              active
+                                ? 'text-[#111318] dark:text-[#ECEFF4]'
+                                : 'text-[#71717A] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:text-[#ECEFF4]'
                             }`}
                           >
                             {active && (
                               <motion.span
                                 layoutId={`fs-step-mode-${tabGroupId}`}
                                 transition={{ type: 'spring', stiffness: 500, damping: 36 }}
-                                className="absolute inset-0 rounded-[5px] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.08)]"
+                                className="absolute inset-0 rounded-[5px] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.08)] dark:bg-[#252B3B]"
                               />
                             )}
                             <span className="relative z-10">{mode.label}</span>
@@ -349,16 +374,16 @@ export function FullscreenFocusModal({
 
                     {/* Live Flow Delta */}
                     <div className="hidden items-center gap-1 font-mono text-[11px] tabular-nums sm:flex">
-                      <span className="text-[#94A3B8]">
+                      <span className="text-[#94A3B8] dark:text-[#64748B]">
                         {formatDataSummaryLabel(activeResult.inputSummary, locale)}
                       </span>
-                      <span aria-hidden="true" className="text-[#CBD5E1]">
+                      <span aria-hidden="true" className="text-[#CBD5E1] dark:text-[#475569]">
                         →
                       </span>
                       {runningStepId === activeStep.id || isDebouncing ? (
-                        <Loader2 className="h-3 w-3 animate-spin text-[#2563EB]" />
+                        <Loader2 className="h-3 w-3 animate-spin text-[#2563EB] dark:text-[#60A5FA]" />
                       ) : activeResult.error ? (
-                        <span className="inline-flex items-center gap-0.5 font-medium text-rose-600">
+                        <span className="inline-flex items-center gap-0.5 font-medium text-rose-600 dark:text-rose-400">
                           <AlertCircle className="h-3 w-3" />
                           <span>{activeResult.upstreamError ? t.blocked : t.error}</span>
                         </span>
@@ -366,8 +391,8 @@ export function FullscreenFocusModal({
                         <span
                           className={
                             activeStep.enabled
-                              ? 'font-medium text-emerald-700'
-                              : 'text-[#A1A1AA]'
+                              ? 'font-medium text-emerald-700 dark:text-emerald-400'
+                              : 'text-[#A1A1AA] dark:text-[#64748B]'
                           }
                         >
                           {formatDataSummaryLabel(activeResult.outputSummary, locale)}
@@ -385,7 +410,7 @@ export function FullscreenFocusModal({
                     <div
                       role="group"
                       aria-label="Fullscreen Source view mode"
-                      className="inline-flex items-center gap-0.5 rounded-md border border-black/[0.04] bg-[#F1F1EF] p-0.5"
+                      className="inline-flex items-center gap-0.5 rounded-md border border-black/[0.04] bg-[#F1F1EF] p-0.5 dark:border-white/[0.06] dark:bg-[#181C26]"
                     >
                       {viewTabs.map((tab) => {
                         const active = sourceViewMode === tab.id;
@@ -398,14 +423,16 @@ export function FullscreenFocusModal({
                             title={tab.label}
                             onClick={() => onSourceViewModeChange(tab.id)}
                             className={`relative inline-flex h-6 w-6 items-center justify-center rounded-[5px] transition-colors ${
-                              active ? 'text-[#111318]' : 'text-[#71717A] hover:text-[#111318]'
+                              active
+                                ? 'text-[#111318] dark:text-[#ECEFF4]'
+                                : 'text-[#71717A] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:text-[#ECEFF4]'
                             }`}
                           >
                             {active && (
                               <motion.span
                                 layoutId={`fs-source-tab-${tabGroupId}`}
                                 transition={{ type: 'spring', stiffness: 480, damping: 36 }}
-                                className="absolute inset-0 rounded-[5px] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.08)]"
+                                className="absolute inset-0 rounded-[5px] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.08)] dark:bg-[#252B3B]"
                               />
                             )}
                             <span className="relative z-10">{tab.icon}</span>
@@ -414,7 +441,7 @@ export function FullscreenFocusModal({
                       })}
                     </div>
 
-                    <span aria-hidden="true" className="h-3.5 w-px bg-black/[0.08]" />
+                    <span aria-hidden="true" className="h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.09]" />
 
                     {isSourceTreeExpandable && (
                       <>
@@ -425,7 +452,7 @@ export function FullscreenFocusModal({
                           }
                           aria-label={t.expandAll}
                           title={t.expandAll}
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318]"
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                         >
                           <UnfoldVertical className="h-3.5 w-3.5" />
                         </button>
@@ -436,7 +463,7 @@ export function FullscreenFocusModal({
                           }
                           aria-label={t.collapseAll}
                           title={t.collapseAll}
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318]"
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                         >
                           <FoldVertical className="h-3.5 w-3.5" />
                         </button>
@@ -451,7 +478,7 @@ export function FullscreenFocusModal({
                           disabled={Boolean(sourceError)}
                           title={t.formatTitle}
                           aria-label={t.format}
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40"
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                         >
                           <WrapText className="h-3.5 w-3.5" />
                         </button>
@@ -461,7 +488,7 @@ export function FullscreenFocusModal({
                           disabled={Boolean(sourceError)}
                           title={t.minifyTitle}
                           aria-label={t.minify}
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40"
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                         >
                           <Minimize2 className="h-3.5 w-3.5" />
                         </button>
@@ -473,7 +500,7 @@ export function FullscreenFocusModal({
                       onClick={() => fileInputRef.current?.click()}
                       title={t.importTitle}
                       aria-label={t.import}
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318]"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                     >
                       <Upload className="h-3.5 w-3.5" />
                     </button>
@@ -483,10 +510,10 @@ export function FullscreenFocusModal({
                       onClick={() => handleCopyText(sourceJson)}
                       title={copied ? t.copied : t.copyJsonTitle}
                       aria-label={t.copyJsonTitle}
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318]"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                     >
                       {copied ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       ) : (
                         <Copy className="h-3.5 w-3.5" />
                       )}
@@ -514,8 +541,8 @@ export function FullscreenFocusModal({
                       }
                       className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
                         activeStep.enabled
-                          ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80'
-                          : 'text-[#A1A1AA] hover:bg-black/[0.05] hover:text-[#111318]'
+                          ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80 dark:bg-emerald-500/15 dark:text-emerald-400 dark:hover:bg-emerald-500/25'
+                          : 'text-[#A1A1AA] hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#64748B] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]'
                       }`}
                     >
                       <Power className="h-3.5 w-3.5" />
@@ -526,10 +553,10 @@ export function FullscreenFocusModal({
                       onClick={() => handleCopyText(draftJs)}
                       title={copied ? t.copied : t.copy}
                       aria-label={t.copy}
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318]"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                     >
                       {copied ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       ) : (
                         <Copy className="h-3.5 w-3.5" />
                       )}
@@ -542,7 +569,7 @@ export function FullscreenFocusModal({
                     <div
                       role="group"
                       aria-label="Fullscreen Output view mode"
-                      className="inline-flex items-center gap-0.5 rounded-md border border-black/[0.04] bg-[#F1F1EF] p-0.5"
+                      className="inline-flex items-center gap-0.5 rounded-md border border-black/[0.04] bg-[#F1F1EF] p-0.5 dark:border-white/[0.06] dark:bg-[#181C26]"
                     >
                       {viewTabs.map((tab) => {
                         const active = activeStep.viewMode === tab.id;
@@ -555,14 +582,16 @@ export function FullscreenFocusModal({
                             title={tab.label}
                             onClick={() => onUpdateStep(activeStep.id, { viewMode: tab.id })}
                             className={`relative inline-flex h-6 w-6 items-center justify-center rounded-[5px] transition-colors ${
-                              active ? 'text-[#111318]' : 'text-[#71717A] hover:text-[#111318]'
+                              active
+                                ? 'text-[#111318] dark:text-[#ECEFF4]'
+                                : 'text-[#71717A] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:text-[#ECEFF4]'
                             }`}
                           >
                             {active && (
                               <motion.span
                                 layoutId={`fs-out-tab-${tabGroupId}`}
                                 transition={{ type: 'spring', stiffness: 480, damping: 36 }}
-                                className="absolute inset-0 rounded-[5px] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.08)]"
+                                className="absolute inset-0 rounded-[5px] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.08)] dark:bg-[#252B3B]"
                               />
                             )}
                             <span className="relative z-10">{tab.icon}</span>
@@ -571,7 +600,7 @@ export function FullscreenFocusModal({
                       })}
                     </div>
 
-                    <span aria-hidden="true" className="h-3.5 w-px bg-black/[0.08]" />
+                    <span aria-hidden="true" className="h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.09]" />
 
                     {isStepTreeExpandable && (
                       <>
@@ -582,7 +611,7 @@ export function FullscreenFocusModal({
                           }
                           aria-label={t.expandAll}
                           title={t.expandAll}
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318]"
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                         >
                           <UnfoldVertical className="h-3.5 w-3.5" />
                         </button>
@@ -593,7 +622,7 @@ export function FullscreenFocusModal({
                           }
                           aria-label={t.collapseAll}
                           title={t.collapseAll}
-                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318]"
+                          className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                         >
                           <FoldVertical className="h-3.5 w-3.5" />
                         </button>
@@ -603,13 +632,13 @@ export function FullscreenFocusModal({
                     <button
                       type="button"
                       disabled={Boolean(activeResult.error)}
-                      onClick={() => handleCopyText(stepRawJson)}
+                      onClick={() => handleCopyText(safeJsonStringify(activeResult.output, 2))}
                       title={copied ? t.copied : t.copyJsonTitle}
                       aria-label={t.copyJsonTitle}
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                     >
                       {copied ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
+                        <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       ) : (
                         <Copy className="h-3.5 w-3.5" />
                       )}
@@ -619,25 +648,28 @@ export function FullscreenFocusModal({
                       type="button"
                       disabled={Boolean(activeResult.error)}
                       onClick={() =>
-                        handleDownloadJson(stepRawJson, `step-${stepIndex + 1}-${activeStep.name}`)
+                        handleDownloadJson(
+                          safeJsonStringify(activeResult.output, 2),
+                          `step-${stepIndex + 1}-${activeStep.name}`
+                        )
                       }
                       title={t.downloadJsonTitle}
                       aria-label={t.downloadJsonTitle}
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[#52525B] hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4]"
                     >
                       <Download className="h-3.5 w-3.5" />
                     </button>
                   </>
                 )}
 
-                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-black/[0.08]" />
+                <span aria-hidden="true" className="mx-0.5 h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.09]" />
 
                 <button
                   type="button"
                   onClick={() => onChangeTarget(null)}
                   aria-label={t.exitFullscreen}
                   title={t.exitFullscreen}
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#111318] text-white transition-colors hover:bg-[#272A34] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111318]"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-md bg-[#111318] text-white transition-colors hover:bg-[#272A34] dark:bg-[#ECEFF4] dark:text-[#0B0D11] dark:hover:bg-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111318]"
                 >
                   <Minimize2 className="h-3.5 w-3.5" />
                 </button>
@@ -648,12 +680,19 @@ export function FullscreenFocusModal({
             {isSource && (localizedSourceError || importError) && (
               <div
                 role="alert"
-                className="flex items-start gap-2 border-b border-rose-500/20 bg-rose-50 px-3 py-1.5 text-xs text-rose-900"
+                className="flex items-start gap-2 border-b border-rose-500/20 bg-rose-50 px-3 py-1.5 text-xs text-rose-900 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200"
               >
-                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+                <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
                 <div className="min-w-0 flex-1 font-mono text-[11px] leading-snug">
                   {importError ?? localizedSourceError}
                 </div>
+              </div>
+            )}
+
+            {/* Truncated Step Raw JSON Notice */}
+            {isStepJson && !localizedStepError && activeStep?.viewMode === 'raw' && stepRawPreview.truncated && (
+              <div className="shrink-0 border-b border-amber-500/20 bg-amber-50 px-3 py-1 font-sans text-[11px] text-amber-900 dark:bg-amber-500/10 dark:text-amber-200">
+                {formatRawTruncatedNotice(formatByteSize(stepRawPreview.totalChars), locale)}
               </div>
             )}
 
@@ -662,7 +701,7 @@ export function FullscreenFocusModal({
               <div
                 role="group"
                 aria-label={`Fullscreen available fields for step ${stepIndex + 1}`}
-                className="flex h-8 shrink-0 items-center gap-1.5 border-b border-black/[0.06] bg-[#FAFAFB] px-3"
+                className="flex h-8 shrink-0 items-center gap-1.5 border-b border-black/[0.06] bg-[#FAFAFB] px-3 dark:border-white/[0.06] dark:bg-[#10131A]"
               >
                 <span
                   title={formatStepDataSourceHint(
@@ -671,9 +710,9 @@ export function FullscreenFocusModal({
                       : steps[stepIndex - 1]?.name || `${t.untitledStep} ${stepIndex}`,
                     locale
                   )}
-                  className="inline-flex shrink-0 items-center gap-0.5 rounded bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#52525B]"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[#52525B] dark:bg-white/[0.07] dark:text-[#9CA3AF]"
                 >
-                  <Braces className="h-3 w-3 text-[#71717A]" aria-hidden="true" />
+                  <Braces className="h-3 w-3 text-[#71717A] dark:text-[#8E96A4]" aria-hidden="true" />
                   <span>data</span>
                 </span>
                 <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
@@ -684,7 +723,7 @@ export function FullscreenFocusModal({
                       onMouseDown={(e) => e.preventDefault()}
                       onClick={() => jsEditorRef.current?.insertAtCursor(field.path)}
                       title={formatInsertFieldTitle(field.path, field.kind, locale)}
-                      className="inline-flex shrink-0 items-center rounded border border-black/[0.08] bg-white px-2 py-0.5 font-mono text-[11px] font-medium text-[#334155] transition-colors hover:border-black/25 hover:text-[#111318] whitespace-nowrap"
+                      className="inline-flex shrink-0 items-center rounded border border-black/[0.08] bg-white px-2 py-0.5 font-mono text-[11px] font-medium text-[#334155] transition-colors hover:border-black/25 hover:text-[#111318] dark:border-white/[0.09] dark:bg-[#161B26] dark:text-[#CBD5E1] dark:hover:border-emerald-400/40 dark:hover:text-white whitespace-nowrap"
                     >
                       {field.path}
                     </button>
@@ -708,14 +747,18 @@ export function FullscreenFocusModal({
                     placeholder={t.sourcePlaceholder}
                   />
                 ) : sourceError ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-[#FAFAFB] p-6 text-center">
-                    <Braces className="h-7 w-7 text-rose-500/80" />
-                    <p className="text-xs font-semibold text-[#111318]">{t.sourceSyntaxTitle}</p>
-                    <p className="text-xs text-[#71717A]">{t.sourceSyntaxDesc}</p>
+                  <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-[#FAFAFB] p-6 text-center dark:bg-[#0E1117]">
+                    <Braces className="h-7 w-7 text-rose-500/80 dark:text-rose-400" />
+                    <p className="text-xs font-semibold text-[#111318] dark:text-[#ECEFF4]">
+                      {t.sourceSyntaxTitle}
+                    </p>
+                    <p className="text-xs text-[#71717A] dark:text-[#8E96A4]">
+                      {t.sourceSyntaxDesc}
+                    </p>
                     <button
                       type="button"
                       onClick={() => onSourceViewModeChange('raw')}
-                      className="rounded-lg bg-[#111318] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#272A34]"
+                      className="rounded-lg bg-[#111318] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#272A34] dark:bg-[#ECEFF4] dark:text-[#0B0D11] dark:hover:bg-white"
                     >
                       {t.openRawEditor}
                     </button>
@@ -751,19 +794,21 @@ export function FullscreenFocusModal({
                 localizedStepError ? (
                   <div
                     role="alert"
-                    className="flex h-full flex-col justify-start overflow-auto bg-[#FAFAFB] p-5"
+                    className="flex h-full flex-col justify-start overflow-auto bg-[#FAFAFB] p-5 dark:bg-[#0E1117]"
                   >
                     <div
                       className={`max-w-2xl rounded-xl border p-4 ${
                         activeResult.upstreamError
-                          ? 'border-amber-500/25 bg-amber-50/90 text-amber-950'
-                          : 'border-rose-500/25 bg-rose-50/90 text-rose-950'
+                          ? 'border-amber-500/25 bg-amber-50/90 text-amber-950 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-200'
+                          : 'border-rose-500/25 bg-rose-50/90 text-rose-950 dark:border-rose-400/25 dark:bg-rose-500/10 dark:text-rose-200'
                       }`}
                     >
                       <div className="flex items-start gap-2.5">
                         <AlertCircle
                           className={`mt-0.5 h-4 w-4 shrink-0 ${
-                            activeResult.upstreamError ? 'text-amber-600' : 'text-rose-600'
+                            activeResult.upstreamError
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-rose-600 dark:text-rose-400'
                           }`}
                         />
                         <div className="min-w-0 flex-1">
@@ -795,7 +840,7 @@ export function FullscreenFocusModal({
                   <JsonTableView data={activeResult.output} />
                 ) : (
                   <CodeEditor
-                    value={stepRawJson}
+                    value={stepRawPreview.text}
                     language="json"
                     readOnly
                     ariaLabel={`Fullscreen Raw JSON output for Step ${stepIndex + 1}`}
@@ -808,9 +853,9 @@ export function FullscreenFocusModal({
             {isStepJs && localizedStepError && (
               <div
                 role="alert"
-                className="flex shrink-0 items-center gap-2 border-t border-rose-500/20 bg-rose-50 px-3 py-2 text-xs text-rose-900"
+                className="flex shrink-0 items-center gap-2 border-t border-rose-500/20 bg-rose-50 px-3 py-2 text-xs text-rose-900 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200"
               >
-                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-600" />
+                <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
                 <span className="truncate font-mono text-[11.5px]">{localizedStepError}</span>
               </div>
             )}

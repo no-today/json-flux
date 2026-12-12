@@ -106,6 +106,10 @@ export interface TranslationDictionary {
   jsonLabel: string;
   sourceOriginTitle: string;
   finalOutputTitle: string;
+  switchToLight: string;
+  switchToDark: string;
+  plainModeTitle: string;
+  showAll: string;
 }
 
 export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
@@ -224,6 +228,10 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
     jsonLabel: 'JSON',
     sourceOriginTitle: 'Source JSON (pipeline input)',
     finalOutputTitle: 'Final pipeline output (used when exporting JSON/CSV)',
+    switchToLight: 'Switch to light mode',
+    switchToDark: 'Switch to dark mode',
+    plainModeTitle: 'Large text — syntax highlighting paused to keep typing fast',
+    showAll: 'All',
   },
   zh: {
     docTitle: 'JSONFlux — 可视化 JSON 提取与 ES6 管道转换工具',
@@ -340,6 +348,10 @@ export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
     jsonLabel: '输出',
     sourceOriginTitle: '数据源（管道输入起点）',
     finalOutputTitle: '最终输出（导出 JSON / CSV 时使用）',
+    switchToLight: '切换浅色模式',
+    switchToDark: '切换暗黑模式',
+    plainModeTitle: '大文本模式：已自动关闭实时高亮以防卡顿',
+    showAll: '全部',
   },
 };
 
@@ -482,3 +494,33 @@ export const DEMO_STEP_TITLES: Record<string, { en: string; zh: string }> = {
     zh: '过滤汇总',
   },
 };
+
+export function formatLoadMoreItems(batch: number, remaining: number, locale: Locale): string {
+  const step = Math.min(batch, remaining);
+  if (locale === 'zh') {
+    return `再加载 ${step} 项（剩余 ${remaining.toLocaleString('en-US')} 项）`;
+  }
+  return `Load +${step} more (${remaining.toLocaleString('en-US')} left)`;
+}
+
+export function formatTableShowingRows(shown: number, total: number, locale: Locale): string {
+  if (locale === 'zh') {
+    return `已显示 ${shown.toLocaleString('en-US')} / ${total.toLocaleString('en-US')} 行`;
+  }
+  return `Showing ${shown.toLocaleString('en-US')} of ${total.toLocaleString('en-US')} rows`;
+}
+
+export function formatRawTruncatedNotice(totalSizeLabel: string, locale: Locale): string {
+  if (locale === 'zh') {
+    return `数据较大（${totalSizeLabel}），源码仅预览前 500 KB（复制/下载仍为完整数据）`;
+  }
+  return `Large output (${totalSizeLabel}) — showing first 500 KB (Copy/Download exports full data)`;
+}
+
+export function formatLargeFileLoadedToast(sizeLabel: string, locale: Locale): string {
+  if (locale === 'zh') {
+    return `已加载大文件（${sizeLabel}），已开启防卡死模式`;
+  }
+  return `Loaded large file (${sizeLabel}) with fast anti-freeze mode`;
+}
+

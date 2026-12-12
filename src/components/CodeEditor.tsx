@@ -1,4 +1,6 @@
 import React, { forwardRef, useImperativeHandle, useMemo, useRef } from 'react';
+import { useI18n } from '../i18n/I18nContext';
+import { shouldEnableSyntaxHighlight } from '../utils/largeDataGuard';
 import { tokenizeJs, tokenizeJson, type TokenKind } from '../utils/syntaxHighlight';
 
 export interface CodeEditorHandle {
@@ -17,35 +19,39 @@ interface CodeEditorProps {
 }
 
 const TOKEN_CLASSES: Record<TokenKind, string> = {
-  plain: 'text-[#1F2430]',
-  keyword: 'text-[#7C3AED] font-medium',
-  string: 'text-[#059669]',
-  number: 'text-[#D97706]',
-  comment: 'text-[#94A3B8] italic',
-  boolean: 'text-[#9333EA]',
-  key: 'text-[#1E293B] font-medium',
-  identifier: 'text-[#2563EB] font-medium',
-  operator: 'text-[#64748B]',
+  plain: 'text-[#1F2430] dark:text-[#E2E8F0]',
+  keyword: 'text-[#7C3AED] dark:text-[#C084FC] font-medium',
+  string: 'text-[#059669] dark:text-[#34D399]',
+  number: 'text-[#D97706] dark:text-[#FBBF24]',
+  comment: 'text-[#94A3B8] dark:text-[#64748B] italic',
+  boolean: 'text-[#9333EA] dark:text-[#C084FC]',
+  key: 'text-[#1E293B] dark:text-[#E2E8F0] font-medium',
+  identifier: 'text-[#2563EB] dark:text-[#60A5FA] font-medium',
+  operator: 'text-[#64748B] dark:text-[#94A3B8]',
 };
 
 export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function CodeEditor(
   { value, onChange, language, readOnly = false, ariaLabel, placeholder, className = '' },
   ref
 ) {
+  const { t } = useI18n();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const preRef = useRef<HTMLPreElement>(null);
   const gutterRef = useRef<HTMLDivElement>(null);
   const lastSelectionRef = useRef<{ start: number; end: number } | null>(null);
 
+  const highlightEnabled = shouldEnableSyntaxHighlight(value);
+
   const lines = useMemo(() => {
+    if (!highlightEnabled) return [];
     const count = value ? value.split('\n').length : 1;
     return Array.from({ length: count }, (_, idx) => idx + 1);
-  }, [value]);
+  }, [value, highlightEnabled]);
 
-  const tokens = useMemo(
-    () => (language === 'js' ? tokenizeJs(value) : tokenizeJson(value)),
-    [value, language]
-  );
+  const tokens = useMemo(() => {
+    if (!highlightEnabled) return [];
+    return language === 'js' ? tokenizeJs(value) : tokenizeJson(value);
+  }, [value, language, highlightEnabled]);
 
   const captureSelection = () => {
     const ta = textareaRef.current;
@@ -124,15 +130,50 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
     }
   };
 
+  // High-speed plain textarea fallback for massive text (>180KB) to guarantee zero regex/DOM freeze
+  if (!highlightEnabled) {
+    return (
+      <div
+        title={t.plainModeTitle}
+        className={`relative flex h-full w-full overflow-hidden bg-[#FAFAFB] font-mono text-[12px] leading-[19px] dark:bg-[#0E1117] ${className}`}
+      >
+        <textarea
+          ref={textareaRef}
+          aria-label={ariaLabel}
+          value={value}
+          readOnly={readOnly}
+          placeholder={placeholder}
+          spellCheck={false}
+          autoCapitalize="off"
+          autoComplete="off"
+          autoCorrect="off"
+          onSelect={captureSelection}
+          onKeyUp={captureSelection}
+          onClick={captureSelection}
+          onBlur={captureSelection}
+          onKeyDown={handleKeyDown}
+          onChange={(e) => {
+            lastSelectionRef.current = {
+              start: e.target.selectionStart,
+              end: e.target.selectionEnd,
+            };
+            onChange?.(e.target.value);
+          }}
+          className="h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-3 py-2 font-mono text-[12px] leading-[19px] text-[#1F2430] caret-[#111318] outline-none placeholder:text-[#A1A1AA] selection:bg-[#2563EB]/15 dark:text-[#E2E8F0] dark:caret-[#ECEFF4] dark:placeholder:text-[#525A6B] dark:selection:bg-emerald-400/20 [font-variant-ligatures:none]"
+        />
+      </div>
+    );
+  }
+
   return (
     <div
-      className={`relative flex h-full w-full overflow-hidden bg-[#FAFAFB] font-mono text-[12px] leading-[19px] ${className}`}
+      className={`relative flex h-full w-full overflow-hidden bg-[#FAFAFB] font-mono text-[12px] leading-[19px] dark:bg-[#0E1117] ${className}`}
     >
       {/* Line numbers gutter */}
       <div
         ref={gutterRef}
         aria-hidden="true"
-        className="w-8 shrink-0 select-none overflow-hidden border-r border-black/[0.05] bg-[#F5F5F4]/70 py-2 pr-2 text-right text-[10.5px] leading-[19px] text-[#A1A1AA] tabular-nums"
+        className="w-8 shrink-0 select-none overflow-hidden border-r border-black/[0.05] bg-[#F5F5F4]/70 py-2 pr-2 text-right text-[10.5px] leading-[19px] text-[#A1A1AA] tabular-nums dark:border-white/[0.06] dark:bg-[#10131A] dark:text-[#525A6B]"
       >
         {lines.map((num) => (
           <div key={num} className="h-[19px]">
@@ -180,7 +221,7 @@ export const CodeEditor = forwardRef<CodeEditorHandle, CodeEditorProps>(function
             };
             onChange?.(e.target.value);
           }}
-          className="relative z-10 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent py-2 pl-2.5 pr-3 font-mono text-[12px] leading-[19px] text-transparent caret-[#111318] outline-none placeholder:text-[#A1A1AA] selection:bg-[#2563EB]/15 [font-variant-ligatures:none]"
+          className="relative z-10 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent py-2 pl-2.5 pr-3 font-mono text-[12px] leading-[19px] text-transparent caret-[#111318] outline-none placeholder:text-[#A1A1AA] selection:bg-[#2563EB]/15 dark:caret-[#ECEFF4] dark:placeholder:text-[#525A6B] dark:selection:bg-emerald-400/20 [font-variant-ligatures:none]"
         />
       </div>
     </div>

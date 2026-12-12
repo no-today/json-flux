@@ -23,6 +23,7 @@ import {
   localizeSystemError,
 } from '../i18n/translations';
 import type { DataSummary, PathSegment, SourceViewMode } from '../types/pipeline';
+import { shouldAutoFormatImport } from '../utils/largeDataGuard';
 import { formatJsonString, minifyJsonString } from '../utils/pipelineEngine';
 import { CodeEditor } from './CodeEditor';
 import { JsonTableView } from './JsonTableView';
@@ -43,6 +44,7 @@ interface SourceColumnProps {
   nextStepCode?: string | null;
   nextStepNumber?: number;
   onFullscreen?: () => void;
+  onLargeFileLoaded?: (bytes: number) => void;
   columnRef: (el: HTMLElement | null) => void;
 }
 
@@ -61,6 +63,7 @@ export function SourceColumn({
   nextStepCode,
   nextStepNumber,
   onFullscreen,
+  onLargeFileLoaded,
   columnRef,
 }: SourceColumnProps) {
   const { locale, t } = useI18n();
@@ -88,13 +91,23 @@ export function SourceColumn({
   const handleFileImport = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const isLarge = !shouldAutoFormatImport(file.size);
     const reader = new FileReader();
     reader.onload = () => {
       const content = typeof reader.result === 'string' ? reader.result : '';
       try {
-        const parsed = JSON.parse(content);
-        onRawJsonChange(JSON.stringify(parsed, null, 2));
-        setImportError(null);
+        if (isLarge) {
+          // Validate without expensive pretty-print string amplification, and stay in fast paginated tree view
+          JSON.parse(content);
+          onRawJsonChange(content);
+          onViewModeChange('tree');
+          setImportError(null);
+          onLargeFileLoaded?.(file.size);
+        } else {
+          const parsed = JSON.parse(content);
+          onRawJsonChange(JSON.stringify(parsed, null, 2));
+          setImportError(null);
+        }
       } catch {
         onRawJsonChange(content);
         onViewModeChange('raw');
@@ -110,7 +123,7 @@ export function SourceColumn({
       <section
         ref={columnRef}
         aria-label={`${t.sourceData} (collapsed)`}
-        className={`studio-card flex h-full w-10 shrink-0 flex-col items-center justify-between rounded-xl py-2.5 transition-all duration-200 hover:border-black/15 ${
+        className={`studio-card flex h-full w-10 shrink-0 flex-col items-center justify-between rounded-xl py-2.5 transition-all duration-200 hover:border-black/15 dark:hover:border-white/15 ${
           highlighted ? 'studio-card-active' : ''
         }`}
       >
@@ -119,7 +132,7 @@ export function SourceColumn({
           onClick={onToggleCollapse}
           aria-label={t.expandSource}
           title={t.expandSource}
-          className="flex h-6 w-6 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-black/[0.05] hover:text-[#111318] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+          className="flex h-6 w-6 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
         >
           <ChevronRight className="h-3.5 w-3.5" />
         </button>
@@ -127,7 +140,7 @@ export function SourceColumn({
         <button
           type="button"
           onClick={onToggleCollapse}
-          className="flex flex-1 flex-col items-center justify-center gap-2 py-2 text-[#27272A] transition-colors hover:text-[#111318]"
+          className="flex flex-1 flex-col items-center justify-center gap-2 py-2 text-[#27272A] transition-colors hover:text-[#111318] dark:text-[#CBD5E1] dark:hover:text-white"
         >
           <span
             className={`writing-vertical-rl text-[11.5px] font-semibold ${
@@ -140,7 +153,9 @@ export function SourceColumn({
 
         <span
           className={`writing-vertical-rl rotate-180 font-mono text-[10.5px] font-medium tabular-nums ${
-            parseError ? 'text-rose-600' : 'text-emerald-700'
+            parseError
+              ? 'text-rose-600 dark:text-rose-400'
+              : 'text-emerald-700 dark:text-emerald-400'
           }`}
         >
           {formatDataSummaryLabel(summary, locale)}
@@ -167,22 +182,24 @@ export function SourceColumn({
         parseError ? 'studio-card-error' : highlighted ? 'studio-card-active' : ''
       }`}
     >
-      {/* Single Merged Ultra-Compact Column Toolbar (38px) */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-1.5 border-b border-black/[0.06] bg-white px-2.5">
+      {/* Single Merged Ultra-Compact Column Toolbar (36px) */}
+      <div className="flex h-9 shrink-0 items-center justify-between gap-1.5 border-b border-black/[0.06] bg-white px-2.5 dark:border-white/[0.07] dark:bg-[#12151C]">
         {/* Left: Source Origin Identity + Compact Count */}
         <div title={t.sourceOriginTitle} className="flex min-w-0 items-center gap-1.5">
           <span
             aria-hidden="true"
-            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-emerald-600/[0.1] text-emerald-700"
+            className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md bg-emerald-600/[0.1] text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-400"
           >
             <Database className="h-3 w-3" />
           </span>
-          <h2 className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-[#111318]">
+          <h2 className="truncate text-[12.5px] font-semibold tracking-[-0.01em] text-[#111318] dark:text-[#ECEFF4]">
             {t.sourceData}
           </h2>
           <span
             className={`font-mono text-[10.5px] font-medium tabular-nums whitespace-nowrap ${
-              parseError ? 'text-rose-600' : 'text-emerald-700'
+              parseError
+                ? 'text-rose-600 dark:text-rose-400'
+                : 'text-emerald-700 dark:text-emerald-400'
             }`}
           >
             {formatDataSummaryLabel(summary, locale)}
@@ -194,7 +211,7 @@ export function SourceColumn({
           <div
             role="group"
             aria-label="Source Data view mode"
-            className="inline-flex items-center gap-0.5 rounded-md border border-black/[0.04] bg-[#F1F1EF] p-0.5 shrink-0"
+            className="inline-flex items-center gap-0.5 rounded-md border border-black/[0.04] bg-[#F1F1EF] p-0.5 dark:border-white/[0.06] dark:bg-[#181C26] shrink-0"
           >
             {tabs.map((tab) => {
               const active = viewMode === tab.id;
@@ -206,15 +223,17 @@ export function SourceColumn({
                   aria-label={tab.label}
                   title={tab.label}
                   onClick={() => onViewModeChange(tab.id)}
-                  className={`relative inline-flex h-5.5 w-6 items-center justify-center rounded-[5px] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40 ${
-                    active ? 'text-[#111318]' : 'text-[#71717A] hover:text-[#111318]'
+                  className={`relative inline-flex h-5.5 w-6 items-center justify-center rounded-[5px] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40 dark:focus-visible:ring-emerald-400/50 ${
+                    active
+                      ? 'text-[#111318] dark:text-[#ECEFF4]'
+                      : 'text-[#71717A] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:text-[#ECEFF4]'
                   }`}
                 >
                   {active && (
                     <motion.span
                       layoutId={`source-tab-${tabGroupId}`}
                       transition={{ type: 'spring', stiffness: 480, damping: 36 }}
-                      className="absolute inset-0 rounded-[5px] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.08)]"
+                      className="absolute inset-0 rounded-[5px] bg-white shadow-[0_1px_2px_rgba(17,19,24,0.08)] dark:bg-[#252B3B] dark:shadow-[0_1px_2px_rgba(0,0,0,0.35)]"
                     />
                   )}
                   <span className="relative z-10 flex items-center justify-center">
@@ -225,7 +244,7 @@ export function SourceColumn({
             })}
           </div>
 
-          <span aria-hidden="true" className="h-3.5 w-px bg-black/[0.08]" />
+          <span aria-hidden="true" className="h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.09]" />
 
           <div className="flex items-center gap-0.5 shrink-0">
             {isTreeExpandable && (
@@ -237,7 +256,7 @@ export function SourceColumn({
                   }
                   aria-label={`Expand all nodes in ${t.sourceData}`}
                   title={t.expandAll}
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
                 >
                   <UnfoldVertical className="h-3.5 w-3.5" />
                 </button>
@@ -248,7 +267,7 @@ export function SourceColumn({
                   }
                   aria-label={`Collapse all nodes in ${t.sourceData}`}
                   title={t.collapseAll}
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
                 >
                   <FoldVertical className="h-3.5 w-3.5" />
                 </button>
@@ -263,7 +282,7 @@ export function SourceColumn({
                   disabled={Boolean(parseError)}
                   title={t.formatTitle}
                   aria-label="Format source JSON"
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
                 >
                   <WrapText className="h-3.5 w-3.5" />
                 </button>
@@ -273,7 +292,7 @@ export function SourceColumn({
                   disabled={Boolean(parseError)}
                   title={t.minifyTitle}
                   aria-label="Minify source JSON"
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] disabled:opacity-40 dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
                 >
                   <Minimize2 className="h-3.5 w-3.5" />
                 </button>
@@ -285,7 +304,7 @@ export function SourceColumn({
               onClick={() => fileInputRef.current?.click()}
               title={t.importTitle}
               aria-label="Import .json file"
-              className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
             >
               <Upload className="h-3.5 w-3.5" />
             </button>
@@ -296,7 +315,7 @@ export function SourceColumn({
                 onClick={onFullscreen}
                 title={t.fullscreen}
                 aria-label={`${t.fullscreen} ${t.sourceData}`}
-                className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+                className="flex h-6 w-6 items-center justify-center rounded-md text-[#52525B] transition-colors hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
               </button>
@@ -307,7 +326,7 @@ export function SourceColumn({
               onClick={onToggleCollapse}
               aria-label="Collapse Source Data column"
               title={t.collapseColumn}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-black/[0.05] hover:text-[#111318] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-black/[0.05] hover:text-[#111318] dark:text-[#8E96A4] dark:hover:bg-white/[0.07] dark:hover:text-[#ECEFF4] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#111318]/40"
             >
               <PanelLeftClose className="h-3.5 w-3.5" />
             </button>
@@ -327,9 +346,9 @@ export function SourceColumn({
       {(localizedParseError || importError) && (
         <div
           role="alert"
-          className="flex items-start gap-2 border-b border-rose-500/20 bg-rose-50 px-3 py-1.5 text-xs text-rose-900"
+          className="flex items-start gap-2 border-b border-rose-500/20 bg-rose-50 px-3 py-1.5 text-xs text-rose-900 dark:border-rose-400/20 dark:bg-rose-500/10 dark:text-rose-200"
         >
-          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600" />
+          <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
           <div className="min-w-0 flex-1 font-mono text-[11px] leading-snug">
             {importError ?? localizedParseError}
           </div>
@@ -350,16 +369,20 @@ export function SourceColumn({
             placeholder={t.sourcePlaceholder}
           />
         ) : parseError ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-[#FAFAFB] p-5 text-center">
-            <Braces className="h-6 w-6 text-rose-500/80" />
+          <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-[#FAFAFB] p-5 text-center dark:bg-[#0E1117]">
+            <Braces className="h-6 w-6 text-rose-500/80 dark:text-rose-400" />
             <div className="space-y-0.5">
-              <p className="text-xs font-semibold text-[#111318]">{t.sourceSyntaxTitle}</p>
-              <p className="max-w-[260px] text-xs text-[#71717A]">{t.sourceSyntaxDesc}</p>
+              <p className="text-xs font-semibold text-[#111318] dark:text-[#ECEFF4]">
+                {t.sourceSyntaxTitle}
+              </p>
+              <p className="max-w-[260px] text-xs text-[#71717A] dark:text-[#8E96A4]">
+                {t.sourceSyntaxDesc}
+              </p>
             </div>
             <button
               type="button"
               onClick={() => onViewModeChange('raw')}
-              className="rounded-lg bg-[#111318] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#272A34]"
+              className="rounded-lg bg-[#111318] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#272A34] dark:bg-[#ECEFF4] dark:text-[#0B0D11] dark:hover:bg-white"
             >
               {t.openRawEditor}
             </button>

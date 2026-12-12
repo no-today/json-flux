@@ -1,9 +1,22 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0B0D11" />
+    <script>
+      (function () {
+        try {
+          if (localStorage.getItem('jsonflux:theme:v1') === 'light') {
+            document.documentElement.classList.remove('dark');
+            var m = document.querySelector('meta[name="theme-color"]');
+            if (m) m.setAttribute('content', '#F4F4F2');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="canonical" href="https://jsonflux.notoday.dev/" />
     <title>JSONFlux — Visual JSON Explorer & ES6 Transform Pipeline</title>
     <meta
       name="description"
@@ -13,16 +26,25 @@
       name="keywords"
       content="JSONFlux, JSON viewer, JSON explorer, visual JSON transformer, ES6 JSON pipeline, click to extract JSON, JSON to CSV, offline JSON tool"
     />
-    <meta name="robots" content="index, follow" />
+    <meta name="robots" content="index, follow, max-image-preview:large" />
 
     <!-- OpenGraph Social Card -->
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://jsonflux.notoday.dev/" />
     <meta property="og:site_name" content="JSONFlux" />
+    <meta property="og:locale" content="en_US" />
+    <meta property="og:locale:alternate" content="zh_CN" />
     <meta property="og:title" content="JSONFlux — Visual JSON Explorer & ES6 Transform Pipeline" />
     <meta
       property="og:description"
       content="Inspect JSON as a tree or table, click to extract nested paths, and chain local ES6 transform steps into exportable JS or CSV with JSONFlux. 100% offline."
     />
+    <meta property="og:image" content="https://jsonflux.notoday.dev/og-image.png" />
+    <meta property="og:image:secure_url" content="https://jsonflux.notoday.dev/og-image.png" />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="JSONFlux — Visual JSON Explorer & ES6 Transform Pipeline" />
 
     <!-- Twitter / X Social Card -->
     <meta name="twitter:card" content="summary_large_image" />
@@ -31,6 +53,8 @@
       name="twitter:description"
       content="Inspect JSON as a tree or table, click to extract nested paths, and chain local ES6 transform steps into exportable JS or CSV with JSONFlux. 100% offline."
     />
+    <meta name="twitter:image" content="https://jsonflux.notoday.dev/og-image.png" />
+    <meta name="twitter:image:alt" content="JSONFlux — Visual JSON Explorer & ES6 Transform Pipeline" />
 
     <!-- Schema.org Structured Data (JSON-LD) -->
     <script type="application/ld+json">
@@ -39,8 +63,12 @@
         "@type": "WebApplication",
         "name": "JSONFlux",
         "alternateName": "JSONFlux Studio",
+        "url": "https://jsonflux.notoday.dev/",
+        "image": "https://jsonflux.notoday.dev/og-image.png",
+        "screenshot": "https://jsonflux.notoday.dev/og-image.png",
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "All",
+        "browserRequirements": "Requires JavaScript. Runs 100% locally in modern browsers.",
         "inLanguage": ["en", "zh-CN"],
         "isAccessibleForFree": true,
         "description": "Inspect JSON as a tree or table, click to extract nested paths, and chain local ES6 transform steps into exportable JS or CSV with JSONFlux. 100% offline.",
@@ -67,8 +95,23 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-[#F4F4F2] text-[#111318] antialiased selection:bg-[#111318]/12 selection:text-[#111318]">
+  <body class="bg-[#F4F4F2] text-[#111318] antialiased selection:bg-[#111318]/12 selection:text-[#111318] dark:bg-[#0B0D11] dark:text-[#ECEFF4] dark:selection:bg-emerald-400/20 dark:selection:text-emerald-100">
     <div id="root"></div>
+    <noscript>
+      <main style="max-width:720px;margin:48px auto;padding:0 20px;font-family:system-ui,sans-serif;line-height:1.6;color:#111318;">
+        <h1>JSONFlux — Visual JSON Explorer &amp; ES6 Transform Pipeline</h1>
+        <p>
+          JSONFlux is a 100% local, offline-first developer workspace for inspecting nested JSON as an interactive tree, table, or raw document, extracting fields with one click, and chaining sandboxed ES6 JavaScript transformations inside a Web Worker.
+        </p>
+        <ul>
+          <li>Explore and search complex JSON structures in Tree, Table, or Raw JSON views</li>
+          <li>Click any node to generate a deduplicated extraction step automatically</li>
+          <li>Write multi-step ES6 transforms with smart field autocomplete and 1.5s infinite-loop protection</li>
+          <li>Export final results as JSON, CSV, or standalone ES6 code, or share stateless pipelines via URL hash</li>
+        </ul>
+        <p>Please enable JavaScript in your browser to launch JSONFlux.</p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
